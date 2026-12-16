@@ -122,6 +122,7 @@ monitored ones.
 | Metric | Type | Meaning |
 | --- | --- | --- |
 | `traffic_bytes{ip,direction,interface}` | gauge | Bytes since the previous scrape (the first scrape: since start). |
+| `traffic_window_seconds{interface}` | gauge | Seconds covered by this scrape's `traffic_bytes` (the first scrape: since start). |
 | `traffic_map_full_packets_total` | counter | Packets not counted because the map was full. If it grows, increase `MAX_IPS`. |
 
 ```text
@@ -131,6 +132,9 @@ traffic_bytes{direction="rx",interface="eth0",ip="10.0.0.15"} 410294
 traffic_bytes{direction="tx",interface="eth0",ip="10.0.0.15"} 88412
 traffic_bytes{direction="rx",interface="eth0",ip="2001:db8::15"} 12495003
 traffic_bytes{direction="tx",interface="eth0",ip="2001:db8::15"} 4210955
+# HELP traffic_window_seconds Seconds covered by the traffic_bytes samples of this scrape
+# TYPE traffic_window_seconds gauge
+traffic_window_seconds{interface="eth0"} 60.002
 ```
 
 An IP with no traffic since the previous scrape is not listed.
@@ -142,15 +146,39 @@ The scrape interval is your accounting window.
 ```yaml
 scrape_configs:
   - job_name: gomontraff
-    scrape_interval: 30s
+    scrape_interval: 1m
     static_configs:
       - targets: ["10.0.0.1:8000"]
 ```
+
+**Scrape often: every minute is a good choice, and 5 to 10 minutes at the very
+most.** Totals stay correct after a longer gap, but all of it arrives as one
+spike with no time detail, and an exporter restart during the gap loses it all.
 
 Total usage per IP over the last day, in PromQL:
 
 ```text
 sum by (ip, direction) (sum_over_time(traffic_bytes[1d]))
+```
+
+Average rate in bytes per second, correct even after a gap:
+
+```text
+traffic_bytes / on (instance, interface) group_left traffic_window_seconds
+```
+
+The exporter cannot warn you that nobody is scraping it, so add an alert in
+Prometheus (a rules file, not part of this program):
+
+```yaml
+groups:
+  - name: gomontraff
+    rules:
+      - alert: GoMonTraffNotScraped
+        expr: up{job="gomontraff"} == 0
+        for: 3m
+        annotations:
+          summary: "Traffic on {{ $labels.instance }} is not being collected"
 ```
 
 Keep in mind:

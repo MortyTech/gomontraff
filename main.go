@@ -101,13 +101,17 @@ type exporter struct {
 	seen           map[bpfIpAddr]*ipState
 	lastDropped    uint64
 
-	mu sync.Mutex // serialises scrapes; guards seen and lastDropped
+	mu         sync.Mutex // serialises scrapes; guards seen, lastDropped and lastScrape
+	lastScrape time.Time
 
-	bytesDesc, dropDesc *prometheus.Desc
+	bytesDesc, dropDesc, windowDesc *prometheus.Desc
 }
 
 func newExporter(traffic, drops *ebpf.Map) *exporter {
 	return &exporter{
+		lastScrape: time.Now(),
+		windowDesc: prometheus.NewDesc("traffic_window_seconds",
+			"Seconds covered by the traffic_bytes samples of this scrape", []string{"interface"}, nil),
 		traffic: traffic,
 		drops:   drops,
 		seen:    make(map[bpfIpAddr]*ipState),
@@ -176,11 +180,17 @@ func (e *exporter) collect() ([]sample, error) {
 func (e *exporter) Describe(ch chan<- *prometheus.Desc) {
 	ch <- e.bytesDesc
 	ch <- e.dropDesc
+	ch <- e.windowDesc
 }
 
 func (e *exporter) Collect(ch chan<- prometheus.Metric) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+
+	now := time.Now()
+	window := now.Sub(e.lastScrape)
+	e.lastScrape = now
+	ch <- prometheus.MustNewConstMetric(e.windowDesc, prometheus.GaugeValue, window.Seconds(), iface)
 
 	samples, err := e.collect()
 	if err != nil {
