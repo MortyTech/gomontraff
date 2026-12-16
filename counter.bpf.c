@@ -81,9 +81,10 @@ static __always_inline __u64 wire_bytes(struct __sk_buff *skb, void *data,
                                         void *data_end, void *l4, __u8 proto) {
     __u64 len = skb->len;
     __u32 segs = skb->gso_segs;
+    __u32 gso_size = skb->gso_size;
     __u64 hdr_len;
 
-    if (segs <= 1)
+    if (!gso_size)
         return len;
 
     if (proto == IPPROTO_TCP) {
@@ -96,6 +97,12 @@ static __always_inline __u64 wire_bytes(struct __sk_buff *skb, void *data,
     } else {
         return len;
     }
+
+    // Packets from a VM (virtio) arrive with gso_segs == 0: derive the count.
+    if (!segs && len > hdr_len)
+        segs = ((__u32)(len - hdr_len) + gso_size - 1) / gso_size;
+    if (segs <= 1)
+        return len;
     return len + (segs - 1) * hdr_len;
 }
 
