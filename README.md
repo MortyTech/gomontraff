@@ -13,7 +13,7 @@ You can use tools like Prometheus, InfluxDB, or even ClickHouse (with a broker l
 - **True CO-RE (Compile Once - Run Everywhere):** Uses `vmlinux.h` to read kernel data structures safely across different Linux kernel versions without recompilation.
 - **IPv4 and IPv6**, including VLAN / QinQ tagged frames.
 - **Internal traffic exclusion:** traffic between a monitored IP and a peer in `EXCLUDE_SUBNETS` is not counted.
-- **Lossless windows:** the kernel keeps per-CPU cumulative totals; user space sums them and publishes the difference per window.
+- **Lossless windows:** the kernel keeps per-CPU cumulative totals; user space sums them and publishes the difference since the previous scrape.
 - **Safe cleanup:** on `SIGINT` / `SIGTERM` only this tool's own TC filters are removed; other filters and the `clsact` qdisc stay.
 - **Docker Ready:** Ready to build and run inside a Docker container
 ---
@@ -92,7 +92,6 @@ Environment Variables:
   MONITOR_SUBNETS     Comma-separated IPv4/IPv6 subnets to track (default: "172.16.0.0/16,192.168.1.0/24")
   EXCLUDE_SUBNETS     Comma-separated peer subnets that are not counted (default: none)
   MAX_IPS             Maximum number of IPs tracked at the same time (default: 65536)
-  REFRESH_INTERVAL    Window interval in seconds to poll & flush maps (default: 30)
   EXPORTER_BIND_ADDR  Prometheus HTTP listener binding address (default: "0.0.0.0")
   EXPORTER_PORT       Prometheus HTTP listener port (default: "8000")
 
@@ -111,8 +110,7 @@ The application is controlled entirely via environment variables. Configure them
 | `MONITOR_INTERFACE` | `bond0` | Host interface to attach the eBPF filters to. |
 | `MONITOR_SUBNETS` | `172.16.0.0/16,192.168.1.0/24` | Comma-separated IPv4/IPv6 subnets of the users to count. |
 | `EXCLUDE_SUBNETS` | empty | Traffic whose other end is in one of these subnets is not counted (internal / switched traffic). |
-| `MAX_IPS` | `65536` | Maximum IPs tracked at the same time. IPs idle for 10 windows are released. Each entry uses memory on every CPU. |
-| `REFRESH_INTERVAL` | `30` | Window length in seconds. Match your Prometheus `scrape_interval` to it. |
+| `MAX_IPS` | `65536` | Maximum IPs tracked at the same time. IPs idle for 10 scrapes are released. Each entry uses memory on every CPU. |
 | `EXPORTER_BIND_ADDR` | `0.0.0.0` | Address of the metrics server. It has no authentication: use a management IP or a firewall. |
 | `EXPORTER_PORT` | `8000` | Port of the metrics server. |
 
@@ -129,17 +127,19 @@ Because this tool interacts with kernel-level packet classifiers, **it must be r
 ```bash
 sudo MONITOR_INTERFACE="eth0" \
      MONITOR_SUBNETS="10.0.0.0/8,172.16.0.0/12" \
-     REFRESH_INTERVAL="10" \
      ./gomontraff
 ```
 ## Prometheus Exposition Metric Sample Output
 
-Once running, the metrics server will expose the data delta calculated exactly within that current `REFRESH_INTERVAL` window. Stale metrics are wiped cleanly at the start of each window, forcing inactive IPs to drop out instead of presenting frozen counts.
+Each request to `/metrics` returns the bytes counted since the previous request (the first one: since start). There is no internal timer: your scrape interval is the window, and summing all samples gives the total. IPs without traffic are omitted.
 
-Querying the endpoint via `curl http://127.0.0.1:8000/metrics` yields formatted outputs matching this behavior:
+- Only one client may scrape: a second scraper or a manual `curl` takes part of the data.
+- If a response is lost on the way, those bytes are not sent again.
+
+Querying the endpoint via `curl http://127.0.0.1:8000/metrics` yields output like this:
 
 ```text
-# HELP traffic_bytes Network traffic delta in bytes within the last refresh window
+# HELP traffic_bytes Network traffic delta in bytes since the previous scrape
 # TYPE traffic_bytes gauge
 traffic_bytes{direction="rx",interface="eth0",ip="10.0.0.15"} 410294
 traffic_bytes{direction="tx",interface="eth0",ip="10.0.0.15"} 88412
@@ -170,7 +170,6 @@ docker run -d \
   -e MONITOR_INTERFACE="bond0" \
   -e MONITOR_SUBNETS="172.16.0.0/16,192.168.1.0/24" \
   -e EXCLUDE_SUBNETS="172.16.0.0/16,192.168.1.0/24" \
-  -e REFRESH_INTERVAL="30" \
   -e EXPORTER_BIND_ADDR="0.0.0.0" \
   -e EXPORTER_PORT="8000" \
   --restart unless-stopped \

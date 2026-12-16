@@ -21,6 +21,5 @@ services:
       - MONITOR_SUBNETS=172.16.0.0/16,192.168.1.0/24
       # Peers in these subnets are internal/switched traffic and are not counted
       - EXCLUDE_SUBNETS=172.16.0.0/16,192.168.1.0/24
-      - REFRESH_INTERVAL=60
       - EXPORTER_BIND_ADDR=0.0.0.0
       - EXPORTER_PORT=1450

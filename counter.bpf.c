@@ -29,7 +29,7 @@ struct lpm_key {
     __u8 addr[16];
 };
 
-// Cumulative per-CPU totals; user space turns them into per-window deltas.
+// Cumulative per-CPU totals; user space turns them into per-scrape deltas.
 struct {
     __uint(type, BPF_MAP_TYPE_PERCPU_HASH);
     __type(key, struct ip_addr);

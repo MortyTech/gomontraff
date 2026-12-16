@@ -33,15 +33,14 @@ const (
 	// Fixed handle, so a restart replaces our filters instead of stacking new ones.
 	filterHandle = 0x676d
 	filterPrio   = 1
-	// An IP with no traffic for this many windows is removed from the kernel map.
-	idleWindows = 10
+	// An IP with no traffic for this many scrapes is removed from the kernel map.
+	idleScrapes = 10
 )
 
 var (
 	iface            = getEnv("MONITOR_INTERFACE", "bond0")
 	monitorSubnets   = getEnv("MONITOR_SUBNETS", "172.16.0.0/16,192.168.1.0/24")
 	excludeSubnets   = getEnv("EXCLUDE_SUBNETS", "")
-	refreshInterval  = getEnv("REFRESH_INTERVAL", "30")
 	exporterBindAddr = getEnv("EXPORTER_BIND_ADDR", "0.0.0.0")
 	exporterPort     = getEnv("EXPORTER_PORT", "8000")
 	maxIPs           = getEnv("MAX_IPS", "65536")
@@ -96,14 +95,13 @@ type sample struct {
 	rx, tx uint64
 }
 
-// exporter publishes the last completed window as one consistent snapshot.
+// exporter publishes, on each scrape, the bytes counted since the previous one.
 type exporter struct {
 	traffic, drops *ebpf.Map
 	seen           map[bpfIpAddr]*ipState
 	lastDropped    uint64
 
-	mu       sync.RWMutex
-	snapshot []sample
+	mu sync.Mutex // serialises scrapes; guards seen and lastDropped
 
 	bytesDesc, dropDesc *prometheus.Desc
 }
@@ -114,17 +112,17 @@ func newExporter(traffic, drops *ebpf.Map) *exporter {
 		drops:   drops,
 		seen:    make(map[bpfIpAddr]*ipState),
 		bytesDesc: prometheus.NewDesc("traffic_bytes",
-			"Network traffic delta in bytes within the last refresh window",
+			"Network traffic delta in bytes since the previous scrape",
 			[]string{"ip", "direction", "interface"}, nil),
 		dropDesc: prometheus.NewDesc("traffic_map_full_packets_total",
 			"Packets not counted because the kernel traffic map was full", nil, nil),
 	}
 }
 
-// collect reads the cumulative kernel totals and stores the difference since
-// the previous window. Active entries are never deleted, so no bytes are lost
-// between a read and a delete.
-func (e *exporter) collect() error {
+// collect reads the cumulative kernel totals and returns the difference since
+// the previous call. Active entries are never deleted, so no bytes are lost
+// between a read and a delete. The caller must hold e.mu.
+func (e *exporter) collect() ([]sample, error) {
 	var (
 		key    bpfIpAddr
 		perCPU []bpfStats
@@ -149,7 +147,7 @@ func (e *exporter) collect() error {
 		st.total = total
 
 		if rx == 0 && tx == 0 {
-			if st.idle++; st.idle >= idleWindows {
+			if st.idle++; st.idle >= idleScrapes {
 				stale = append(stale, key)
 			}
 			continue
@@ -163,11 +161,6 @@ func (e *exporter) collect() error {
 		e.lastDropped = total
 	}
 
-	// Publish even after a partial read: the totals above are already consumed.
-	e.mu.Lock()
-	e.snapshot = out
-	e.mu.Unlock()
-
 	for _, k := range stale {
 		if err := e.traffic.Delete(&k); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
 			log.Printf("Error deleting idle entry: %v", err)
@@ -176,7 +169,8 @@ func (e *exporter) collect() error {
 		delete(e.seen, k)
 	}
 
-	return entries.Err()
+	// Return samples even after a partial read: their totals are already consumed.
+	return out, entries.Err()
 }
 
 func (e *exporter) Describe(ch chan<- *prometheus.Desc) {
@@ -185,10 +179,15 @@ func (e *exporter) Describe(ch chan<- *prometheus.Desc) {
 }
 
 func (e *exporter) Collect(ch chan<- prometheus.Metric) {
-	e.mu.RLock()
-	defer e.mu.RUnlock()
+	e.mu.Lock()
+	defer e.mu.Unlock()
 
-	for _, s := range e.snapshot {
+	samples, err := e.collect()
+	if err != nil {
+		log.Printf("Error reading traffic map: %v", err)
+	}
+
+	for _, s := range samples {
 		ch <- prometheus.MustNewConstMetric(e.bytesDesc, prometheus.GaugeValue, float64(s.rx), s.ip, "rx", iface)
 		ch <- prometheus.MustNewConstMetric(e.bytesDesc, prometheus.GaugeValue, float64(s.tx), s.ip, "tx", iface)
 	}
@@ -264,10 +263,6 @@ func attach(link netlink.Link, objs *bpfObjects) (func(), error) {
 
 func run() error {
 	// Validate all configuration before touching the kernel.
-	seconds, err := strconv.Atoi(refreshInterval)
-	if err != nil || seconds <= 0 {
-		return fmt.Errorf("REFRESH_INTERVAL must be a positive number of seconds, got %q", refreshInterval)
-	}
 	entryLimit, err := strconv.ParseUint(maxIPs, 10, 32)
 	if err != nil || entryLimit == 0 {
 		return fmt.Errorf("MAX_IPS must be a positive number, got %q", maxIPs)
@@ -348,20 +343,12 @@ func run() error {
 	defer server.Close()
 	log.Printf("Serving http://%s/metrics for interface %s", bindAddr, iface)
 
-	ticker := time.NewTicker(time.Duration(seconds) * time.Second)
-	defer ticker.Stop()
-	for {
-		select {
-		case <-ticker.C:
-			if err := exp.collect(); err != nil {
-				log.Printf("Error reading traffic map: %v", err)
-			}
-		case err := <-serveErr:
-			return fmt.Errorf("HTTP server: %w", err)
-		case <-ctx.Done():
-			log.Printf("Signal caught, removing TC filters from %s...", iface)
-			return nil
-		}
+	select {
+	case err := <-serveErr:
+		return fmt.Errorf("HTTP server: %w", err)
+	case <-ctx.Done():
+		log.Printf("Signal caught, removing TC filters from %s...", iface)
+		return nil
 	}
 }
 
@@ -377,7 +364,6 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  MONITOR_SUBNETS     Comma-separated IPv4/IPv6 subnets to track (default: \"172.16.0.0/16,192.168.1.0/24\")\n")
 		fmt.Fprintf(os.Stderr, "  EXCLUDE_SUBNETS     Comma-separated peer subnets that are not counted (default: none)\n")
 		fmt.Fprintf(os.Stderr, "  MAX_IPS             Maximum number of IPs tracked at the same time (default: 65536)\n")
-		fmt.Fprintf(os.Stderr, "  REFRESH_INTERVAL    Window interval in seconds to poll & flush maps (default: 30)\n")
 		fmt.Fprintf(os.Stderr, "  EXPORTER_BIND_ADDR  Prometheus HTTP listener binding address (default: \"0.0.0.0\")\n")
 		fmt.Fprintf(os.Stderr, "  EXPORTER_PORT       Prometheus HTTP listener port (default: \"8000\")\n")
 	}
