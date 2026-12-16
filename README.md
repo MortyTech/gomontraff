@@ -19,24 +19,45 @@ Packets are only observed, never changed or dropped.
 - On exit it removes only its own TC filters.
 - Static binary, shipped in a `scratch` image that runs without `privileged`.
 
-## How it works
+## Architecture Diagram
 
 ```text
-                 KERNEL
-  ingress --> [TC filter] --+
-                            |   user IP in MONITOR_SUBNETS?          no --> ignore
-  egress  --> [TC filter] --+   peer IP in EXCLUDE_SUBNETS?          yes -> ignore
-                                        |
-                                        v
-                          traffic_map: per-CPU running totals per IP
-                                        |
-                 USER SPACE             |  read on each scrape
-                                        v
-                          sum CPUs, subtract the previous totals
-                                        |
-                                        v
-                                    /metrics
+        ingress packet                         egress packet
+              |                                      |
++-------------|--------------- KERNEL ---------------|-------------+
+|             v                                      v             |
+|    [TC: count_ingress]                    [TC: count_egress]     |
+|      user = dst IP                          user = src IP        |
+|      peer = src IP                          peer = dst IP        |
+|             |                                      |             |
+|             +------------------+-------------------+             |
+|                                v                                 |
+|          user in MONITOR_SUBNETS?  ---- no ----> not counted     |
+|                                | yes                             |
+|                                v                                 |
+|          peer in EXCLUDE_SUBNETS?  ---- yes ---> not counted     |
+|                                | no                              |
+|                                v                                 |
+|                  traffic_map (per-CPU hash)                      |
+|            user IP -> running rx / tx byte totals                |
+|                                |                                 |
++--------------------------------|---------------------------------+
+                                 |  read only, on each scrape
++--------------------------------|--------- USER SPACE ------------+
+|                                v                                 |
+|                        sum over all CPUs                         |
+|                                |                                 |
+|                                v                                 |
+|                  delta = total - previous total                  |
+|                                |                                 |
+|                                v                                 |
+|                /metrics  (default port 8000)                     |
++--------------------------------|---------------------------------+
+                                 v
+                        Prometheus / TSDB
 ```
+
+Counted or not, every packet continues to the next TC filter unchanged.
 
 The user IP is the **source** address on egress (`tx`) and the **destination**
 address on ingress (`rx`). The other end of the packet is the peer.
