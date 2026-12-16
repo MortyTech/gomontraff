@@ -1,5 +1,5 @@
 # --- Stage 1: Build Environment ---
-FROM golang:trixie AS builder
+FROM golang:1.27-trixie AS builder
 
 # Install the required build tool for eBPF code generation (bpftool)
 RUN apt-get update && \
@@ -13,11 +13,11 @@ RUN apt-get update && \
 
 WORKDIR /src
 
-# Copy ONLY your 3 core source files into the container
-COPY Makefile counter.bpf.c main.go ./
+# Dependencies are pinned by go.mod / go.sum
+COPY go.mod go.sum ./
+RUN go mod download
 
-# Initialize and tidy the Go module inside the container automatically
-RUN go mod init gomontraff && go mod tidy
+COPY Makefile counter.bpf.c main.go ./
 
 # Run your Makefile to extract vmlinux.h, run bpf2go, and build the 'gomontraff' binary
 RUN make
