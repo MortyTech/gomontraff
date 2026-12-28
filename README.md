@@ -222,3 +222,7 @@ sudo MONITOR_INTERFACE=eth0 MONITOR_SUBNETS=10.0.0.0/8 ./gomontraff
 - `traffic_bytes` now means "since the previous scrape".
 - `privileged: true` is no longer needed.
 - Version 1.0 could leave its filters behind after a crash. Check with `tc filter show dev <interface> ingress` (and `egress`); a reboot also clears them.
+
+## License
+
+[MIT](LICENSE)
