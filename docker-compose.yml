@@ -17,9 +17,9 @@ services:
       - no-new-privileges:true
     read_only: true
     environment:
-      - MONITOR_INTERFACE=eno1
-      - MONITOR_SUBNETS=172.16.0.0/16,192.168.1.0/24
+      - MONITOR_INTERFACE=eth0
+      - MONITOR_SUBNETS=10.0.0.0/8,192.168.0.0/16
       # Peers in these subnets are internal/switched traffic and are not counted
-      - EXCLUDE_SUBNETS=172.16.0.0/16,192.168.1.0/24
+      - EXCLUDE_SUBNETS=10.0.0.0/8,192.168.0.0/16
       - EXPORTER_BIND_ADDR=0.0.0.0
       - EXPORTER_PORT=1450

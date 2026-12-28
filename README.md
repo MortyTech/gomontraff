@@ -90,8 +90,8 @@ docker run -d \
   --cap-drop ALL --cap-add BPF --cap-add NET_ADMIN --cap-add PERFMON \
   --security-opt no-new-privileges --read-only \
   -e MONITOR_INTERFACE="bond0" \
-  -e MONITOR_SUBNETS="172.16.0.0/16,192.168.1.0/24" \
-  -e EXCLUDE_SUBNETS="172.16.0.0/16,192.168.1.0/24" \
+  -e MONITOR_SUBNETS="10.0.0.0/8,192.168.0.0/16" \
+  -e EXCLUDE_SUBNETS="10.0.0.0/8,192.168.0.0/16" \
   --restart unless-stopped \
   gomontraff
 ```
@@ -105,7 +105,7 @@ Everything is set through environment variables.
 | Variable | Default | Description |
 | --- | --- | --- |
 | `MONITOR_INTERFACE` | `bond0` | Interface to attach to. |
-| `MONITOR_SUBNETS` | `172.16.0.0/16,192.168.1.0/24` | Comma-separated IPv4/IPv6 subnets of the users to count. |
+| `MONITOR_SUBNETS` | `10.0.0.0/8,192.168.0.0/16` | Comma-separated IPv4/IPv6 subnets of the users to count. |
 | `EXCLUDE_SUBNETS` | empty | Traffic whose peer is in one of these subnets is not counted. |
 | `MAX_IPS` | `65536` | Maximum IPs tracked at the same time. Each entry uses memory on every CPU. |
 | `EXPORTER_BIND_ADDR` | `0.0.0.0` | Address of the metrics server. |

@@ -39,7 +39,7 @@ const (
 
 var (
 	iface            = getEnv("MONITOR_INTERFACE", "bond0")
-	monitorSubnets   = getEnv("MONITOR_SUBNETS", "172.16.0.0/16,192.168.1.0/24")
+	monitorSubnets   = getEnv("MONITOR_SUBNETS", "10.0.0.0/8,192.168.0.0/16")
 	excludeSubnets   = getEnv("EXCLUDE_SUBNETS", "")
 	exporterBindAddr = getEnv("EXPORTER_BIND_ADDR", "0.0.0.0")
 	exporterPort     = getEnv("EXPORTER_PORT", "8000")
@@ -371,7 +371,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "  -v, --version   Show version information and exit\n\n")
 		fmt.Fprintf(os.Stderr, "Environment Variables:\n")
 		fmt.Fprintf(os.Stderr, "  MONITOR_INTERFACE   Target network interface to hook (default: \"bond0\")\n")
-		fmt.Fprintf(os.Stderr, "  MONITOR_SUBNETS     Comma-separated IPv4/IPv6 subnets to track (default: \"172.16.0.0/16,192.168.1.0/24\")\n")
+		fmt.Fprintf(os.Stderr, "  MONITOR_SUBNETS     Comma-separated IPv4/IPv6 subnets to track (default: \"10.0.0.0/8,192.168.0.0/16\")\n")
 		fmt.Fprintf(os.Stderr, "  EXCLUDE_SUBNETS     Comma-separated peer subnets that are not counted (default: none)\n")
 		fmt.Fprintf(os.Stderr, "  MAX_IPS             Maximum number of IPs tracked at the same time (default: 65536)\n")
 		fmt.Fprintf(os.Stderr, "  EXPORTER_BIND_ADDR  Prometheus HTTP listener binding address (default: \"0.0.0.0\")\n")
